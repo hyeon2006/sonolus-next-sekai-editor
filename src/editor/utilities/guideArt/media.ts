@@ -203,7 +203,9 @@ export const prepareGuideArt = async (
         try {
             packed = await decodeInWorker(
                 { file: source.file, columns, rows, start, frameDuration, frameCount },
-                (current) => report(Math.min(progressTotal - 1, current * 2)),
+                (current) => {
+                    report(Math.min(progressTotal - 1, current * 2))
+                },
             )
         } catch (error) {
             // Some devices advertise WebCodecs but cannot decode this codec/profile.
@@ -220,9 +222,9 @@ export const prepareGuideArt = async (
             frameCount,
             report,
         )
-        packed = await packCellFramesInWorker(cellFrames, columns, rows, (current) =>
-            report(Math.min(progressTotal - 1, frameCount + current)),
-        )
+        packed = await packCellFramesInWorker(cellFrames, columns, rows, (current) => {
+            report(Math.min(progressTotal - 1, frameCount + current))
+        })
     }
     report(progressTotal)
     const { frames, frameEnds } = packed
@@ -305,7 +307,9 @@ const isValidDuration = (value: number) => Number.isFinite(value) && value >= 0
 
 const waitForVideoMetadata = (video: HTMLVideoElement) =>
     new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => onError(), 15000)
+        const timeout = window.setTimeout(() => {
+            onError()
+        }, 15000)
         const cleanup = () => {
             clearTimeout(timeout)
             video.removeEventListener('loadedmetadata', onLoaded)
@@ -342,15 +346,23 @@ const decodeInWorker = async (request: DecodeRequest, onProgress: (current: numb
             const frames: GuideArtFrame[] = []
             const resetTimeout = () => {
                 clearTimeout(timeout)
-                timeout = window.setTimeout(() => reject(new Error('Video decoder stalled')), 15000)
+                timeout = window.setTimeout(() => {
+                    reject(new Error('Video decoder stalled'))
+                }, 15000)
             }
-            worker.onerror = worker.onmessageerror = () => reject(new Error('Video worker failed'))
+            worker.onerror = worker.onmessageerror = () => {
+                reject(new Error('Video worker failed'))
+            }
             worker.onmessage = ({ data }: MessageEvent<DecodeResponse>) => {
-                if (data.type === 'error') return reject(new Error(data.message))
-                if (data.type === 'complete') return resolve({ frames, frameEnds: data.frameEnds })
-                resetTimeout()
-                frames.push(...data.frames)
-                onProgress(data.current)
+                if (data.type === 'error') {
+                    reject(new Error(data.message))
+                } else if (data.type === 'complete') {
+                    resolve({ frames, frameEnds: data.frameEnds })
+                } else {
+                    resetTimeout()
+                    frames.push(...data.frames)
+                    onProgress(data.current)
+                }
             }
             resetTimeout()
             worker.postMessage(request)
@@ -717,7 +729,9 @@ const seekVideo = (video: HTMLVideoElement, time: number) =>
             return
         }
 
-        const timeout = window.setTimeout(() => onError(), 15000)
+        const timeout = window.setTimeout(() => {
+            onError()
+        }, 15000)
         const cleanup = () => {
             clearTimeout(timeout)
             video.removeEventListener('seeked', onSeeked)

@@ -52,11 +52,12 @@ const editorSkin = async () => {
             sprites,
         }),
     ])
-    const texture = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((blob) =>
-            blob ? resolve(blob) : reject(new Error('Could not encode skin')),
-        ),
-    )
+    const texture = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+            if (blob) resolve(blob)
+            else reject(new Error('Could not encode skin'))
+        })
+    })
     return { data, texture }
 }
 

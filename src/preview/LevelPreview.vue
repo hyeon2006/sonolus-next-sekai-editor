@@ -96,7 +96,7 @@ const loadLatest = async () => {
         status.value = 'error'
     } finally {
         loading = false
-        if (pending) void loadLatest()
+        void loadLatest()
     }
 }
 

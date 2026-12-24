@@ -17,7 +17,9 @@ export type DecodeResponse =
     | { type: 'complete'; frameEnds: number[] }
     | { type: 'error'; message: string }
 
-const send = (message: DecodeResponse) => self.postMessage(message)
+const send = (message: DecodeResponse) => {
+    self.postMessage(message)
+}
 
 const decode = async ({ file, columns, rows, start, frameDuration, frameCount }: DecodeRequest) => {
     const input = new Input({ source: new BlobSource(file), formats: [MP4, QTFF, WEBM, MATROSKA] })
@@ -82,7 +84,7 @@ const decode = async ({ file, columns, rows, start, frameDuration, frameCount }:
 }
 
 self.onmessage = ({ data }: MessageEvent<DecodeRequest>) => {
-    void decode(data).catch((error: unknown) =>
-        send({ type: 'error', message: error instanceof Error ? error.message : String(error) }),
-    )
+    void decode(data).catch((error: unknown) => {
+        send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    })
 }
