@@ -1,4 +1,4 @@
-import { readCollection } from '@untitledcharts/sonolus-next-rush-preview'
+import { readCollection, type PreviewSource } from '@untitledcharts/sonolus-next-rush-preview'
 import { guideColors, noteAccentColors } from '../utils/colors'
 
 const loadPackage = async (name: 'skin' | 'particle') => {
@@ -60,7 +60,9 @@ const editorSkin = async () => {
     return { data, texture }
 }
 
-export const loadAtlases = async () => {
+type Atlases = Pick<PreviewSource, 'skin' | 'particle'>
+
+export const loadAtlases = async (): Promise<Atlases> => {
     const [skin, particle] = await Promise.all([loadPackage('skin'), loadPackage('particle')])
     return { skin: skin ?? (await editorSkin()), particle }
 }
