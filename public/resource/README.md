@@ -1,8 +1,5 @@
-# Preview packages
+# Next Rush preview resources
 
-Place your Sonolus packages in this directory:
-
-- `skin.scp` (required): skin package
-- `particle.scp` (optional): particle package for hit effects
-
-The preview uses the first skin or particle item in each package.
+The editor includes a basic skin. For custom visuals, put optional Sonolus
+collections here as `skin.scp` and `particle.scp`. The preview uses the first
+item of the corresponding type in each collection. Reload after changing files.

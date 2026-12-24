@@ -1,19 +1,12 @@
 import type { Tool } from '..'
 import { switchToolTo } from '..'
 import { addToGroups, type GroupId, type GroupObject } from '../../../chart/groups'
+import { ease } from '../../../ease'
 import { pushState, state } from '../../../history'
 import { bpms } from '../../../history/bpms'
 import { defaultGroupId } from '../../../history/groups'
 import { defaultStageId } from '../../../history/stages'
 import { i18n } from '../../../i18n'
-import {
-    APPROACH_SCALE,
-    FIELD_B_FACTOR,
-    FIELD_T_FACTOR,
-    FIELD_W_FACTOR,
-    TARGET_ASPECT_RATIO,
-} from '../../../preview/engine/layout'
-import { preemptTime } from '../../../preview/engine/timescale'
 import { settings } from '../../../settings'
 import type { TimeScaleEntity } from '../../../state/entities/timeScale'
 import { findIntegral } from '../../../state/integrals'
@@ -26,6 +19,16 @@ import { clamp, lerp, unlerp } from '../../../utils/math'
 import { notify } from '../../notification'
 import type { PreparedGuideArt } from '../../utilities/guideArt/media'
 import { view, xToValidLane, yToValidBeat } from '../../view'
+
+const TARGET_ASPECT_RATIO = 16 / 9
+
+const FIELD_T_FACTOR = 0.5 + 1.15875 * (47 / 1176)
+const FIELD_B_FACTOR = 0.5 - 1.15875 * (803 / 1176)
+const FIELD_W_FACTOR = (1.15875 * (1420 / 1176)) / TARGET_ASPECT_RATIO / 12
+
+const APPROACH_SCALE = 1.06 ** -45
+
+const preemptTime = (speed: number) => lerp(0.35, 4, ((12 - speed) / 11) ** 1.31)
 
 const VIDEO_FRAME_TRANSITION_DURATION = 1 / 240
 const VIDEO_FRAME_SCALED_ADVANCE_PREEMPT_FACTOR = 1.1
@@ -246,7 +249,7 @@ const addImageGuideArtTimeScales = (
     const changes = getGroupTimeScales(groupId).sort((a, b) => a.beat - b.beat)
     const previous = [...changes].reverse().find(({ beat }) => beat < anchorBeat)
 
-    if (previous?.timeScaleEase === 'linear') {
+    if (previous && previous.timeScaleEase !== 'none') {
         const guardBeat = Math.max(
             previous.beat + (anchorBeat - previous.beat) / 2,
             anchorBeat - 1 / 480,
@@ -260,6 +263,7 @@ const addImageGuideArtTimeScales = (
             timeScale: guard.timeScale,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: guard.hideNotes,
         })
     }
@@ -272,6 +276,7 @@ const addImageGuideArtTimeScales = (
             timeScale: preempt / entranceDuration,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: false,
         })
     } else {
@@ -284,6 +289,7 @@ const addImageGuideArtTimeScales = (
             timeScale: 0,
             skip: preempt / secondsPerBeat,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: false,
         })
     }
@@ -297,6 +303,7 @@ const addImageGuideArtTimeScales = (
         timeScale: 0,
         skip: 0,
         timeScaleEase: 'none',
+        timeScaleTransition: 'timeScale',
         hideNotes: false,
     })
 
@@ -309,6 +316,7 @@ const addImageGuideArtTimeScales = (
         timeScale: scaledFrameDuration / exitDuration,
         skip: 0,
         timeScaleEase: 'none',
+        timeScaleTransition: 'timeScale',
         hideNotes: false,
     })
 
@@ -322,6 +330,7 @@ const addImageGuideArtTimeScales = (
         timeScale: restore.timeScale,
         skip: 0,
         timeScaleEase: restore.timeScaleEase,
+        timeScaleTransition: restore.timeScaleTransition,
         hideNotes: restore.hideNotes,
     })
 }
@@ -344,7 +353,7 @@ const addVideoGuideArtTimeScales = (
     const changes = getGroupTimeScales(groupId).sort((a, b) => a.beat - b.beat)
     const previous = [...changes].reverse().find(({ beat }) => beat < anchorBeat)
 
-    if (previous?.timeScaleEase === 'linear') {
+    if (previous && previous.timeScaleEase !== 'none') {
         const guardBeat = Math.max(
             previous.beat + (anchorBeat - previous.beat) / 2,
             anchorBeat - 1 / 480,
@@ -358,6 +367,7 @@ const addVideoGuideArtTimeScales = (
             timeScale: guard.timeScale,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: guard.hideNotes,
         })
     }
@@ -369,6 +379,7 @@ const addVideoGuideArtTimeScales = (
         timeScale: 0,
         skip: 0,
         timeScaleEase: 'none',
+        timeScaleTransition: 'timeScale',
         hideNotes: false,
     })
     if (!compatibility) {
@@ -379,6 +390,7 @@ const addVideoGuideArtTimeScales = (
             timeScale: 0,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: true,
         })
     }
@@ -403,6 +415,7 @@ const addVideoGuideArtTimeScales = (
             timeScale: transitionTimeScale,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: !compatibility,
         })
 
@@ -417,6 +430,7 @@ const addVideoGuideArtTimeScales = (
                     timeScale: 0,
                     skip: skipAt(sweepEndBeat),
                     timeScaleEase: 'none',
+                    timeScaleTransition: 'timeScale',
                     hideNotes: false,
                 })
             } else {
@@ -427,6 +441,7 @@ const addVideoGuideArtTimeScales = (
                     timeScale: 0,
                     skip: 0,
                     timeScaleEase: 'none',
+                    timeScaleTransition: 'timeScale',
                     hideNotes: true,
                 })
                 addTimeScale(transaction, {
@@ -436,6 +451,7 @@ const addVideoGuideArtTimeScales = (
                     timeScale: 0,
                     skip: skipAt(displayEndBeat),
                     timeScaleEase: 'none',
+                    timeScaleTransition: 'timeScale',
                     hideNotes: false,
                 })
             }
@@ -452,6 +468,7 @@ const addVideoGuideArtTimeScales = (
         timeScale: restore.timeScale,
         skip: 0,
         timeScaleEase: restore.timeScaleEase,
+        timeScaleTransition: restore.timeScaleTransition,
         hideNotes: restore.hideNotes,
     })
     if (!compatibility) {
@@ -462,6 +479,7 @@ const addVideoGuideArtTimeScales = (
             timeScale: 1,
             skip: 0,
             timeScaleEase: 'none',
+            timeScaleTransition: 'timeScale',
             hideNotes: false,
         })
     }
@@ -492,7 +510,7 @@ const getGuideArtPlacement = (value: PreparedGuideArt) => {
             : (value.frameDuration ?? 0)
     if (!(editorFrameDuration > 0)) throw new Error('Unexpected invalid Guide art duration')
 
-    const defaultPreempt = preemptTime(6, 6)
+    const defaultPreempt = preemptTime(6)
 
     // Compatibility mode leaves the group's note speed untouched and fits the art
     // for the entered reference speed instead, so it displays correctly when played
@@ -502,7 +520,7 @@ const getGuideArtPlacement = (value: PreparedGuideArt) => {
         ? clamp(value.compatibilityNoteSpeed ?? 6, 1, 12)
         : preemptToNoteSpeed(Math.max(defaultPreempt, editorFrameDuration / progressSpan))
     const forceNoteSpeed = isCompatibility ? 0 : noteSpeed
-    const preempt = preemptTime(noteSpeed, 0)
+    const preempt = preemptTime(noteSpeed)
     const scaledFrameDuration = preempt * progressSpan
 
     return {
@@ -535,19 +553,23 @@ const getOriginalTimeScaleAt = (changes: TimeScaleEntity[], beat: number) => {
         return {
             timeScale: 1,
             timeScaleEase: 'none' as const,
+            timeScaleTransition: 'timeScale' as const,
             hideNotes: false,
         }
 
     const next = changes[previousIndex + 1]
     const timeScale =
-        previous.timeScaleEase === 'linear' && next
+        previous.timeScaleEase !== 'none' && next
             ? lerp(
                   previous.timeScale,
                   next.timeScale,
-                  unlerp(
-                      beatToTime(bpms.value, previous.beat),
-                      beatToTime(bpms.value, next.beat),
-                      beatToTime(bpms.value, beat),
+                  ease(
+                      timeScaleEases[previous.timeScaleEase],
+                      unlerp(
+                          beatToTime(bpms.value, previous.beat),
+                          beatToTime(bpms.value, next.beat),
+                          beatToTime(bpms.value, beat),
+                      ),
                   ),
               )
             : previous.timeScale
@@ -555,6 +577,7 @@ const getOriginalTimeScaleAt = (changes: TimeScaleEntity[], beat: number) => {
     return {
         timeScale,
         timeScaleEase: previous.timeScaleEase,
+        timeScaleTransition: previous.timeScaleTransition,
         hideNotes: previous.hideNotes,
     }
 }
@@ -570,3 +593,11 @@ const getGroupTimeScales = (groupId: GroupId) => {
 
     return [...result]
 }
+
+const timeScaleEases = {
+    linear: 'linear',
+    inQuad: 'in',
+    outQuad: 'out',
+    inOutQuad: 'inOut',
+    outInQuad: 'outIn',
+} as const

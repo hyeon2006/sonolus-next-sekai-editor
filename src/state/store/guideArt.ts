@@ -1,5 +1,5 @@
 import type { GroupId } from '../../chart/groups'
-import type { ConnectorGuideColor, ConnectorLayer } from '../../chart/note'
+import type { ConnectorColor, ConnectorLayer } from '../../chart/note'
 import type { StageId } from '../../chart/stages'
 import type { BpmIntegral } from '../integrals/bpms'
 import { timeToBeat } from '../integrals/bpms'
@@ -9,7 +9,7 @@ export type StoredGuideArtRect = {
     width: number
     bottom: number
     height: number
-    color: ConnectorGuideColor
+    color: Exclude<ConnectorColor, 'default'>
     // Alpha at each end of the segment; the engine interpolates linearly between
     // them, which lets rows with a constant alpha slope merge into one rect.
     headAlpha: number

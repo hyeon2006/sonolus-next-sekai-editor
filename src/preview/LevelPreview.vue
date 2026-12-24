@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { view } from '../editor/view'
-import { bpms } from '../history/bpms'
+import { initialLife } from '../history/initialLife'
+import { bgm } from '../history/bgm'
 import { isDynamicStages } from '../history/dynamicStages'
 import { groups } from '../history/groups'
 import { stages } from '../history/stages'
 import { store } from '../history/store'
 import { isPlaying } from '../player'
-import { buildPreviewChart } from './engine/chart'
-import { TARGET_ASPECT_RATIO } from './engine/layout'
-import { renderPreviewFrame } from './engine/render'
-import { createPreviewRenderer, type PreviewRenderer } from './gl'
-import { loadParticleFromScp, type LoadedParticle } from './particle'
-import { loadSkinFromScp, type LoadedSkin } from './skin'
+import type { WatchPreview } from '@untitledcharts/sonolus-next-rush-preview'
+import { serializeToLevelDataIterable } from '../levelData/serialize'
+import { gzipLevelData } from '../levelData/gzip'
+
+const TARGET_ASPECT_RATIO = 16 / 9
 
 const container = useTemplateRef('container')
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
@@ -21,130 +21,107 @@ const noteSpeed = ref(6)
 
 const renderScale = ref(1)
 
+const showControls = ref(false)
 const showEffects = ref(true)
 
 const antialias = ref(true)
 const lockAspectRatio = ref(true)
 
-const skin = shallowRef<LoadedSkin>()
-const particle = shallowRef<LoadedParticle>()
-const status = ref<'loading' | 'missing' | 'error' | 'ready'>('loading')
+const status = ref<'loading' | 'error' | 'ready'>('loading')
+const canvasKey = ref(0)
+let player: WatchPreview | undefined
+let timer: number | undefined
+let revision = 0
+let loading = false
+let pending = false
+let disposed = false
 
-let chartCache:
-    | {
-          isDynamicStages: boolean
-          store: typeof store.value
-          bpms: typeof bpms.value
-          groups: typeof groups.value
-          stages: typeof stages.value
-          noteSpeed: number
-          chart: ReturnType<typeof buildPreviewChart>
-      }
-    | undefined
-
-const chart = computed(() => {
-    if (
-        chartCache?.isDynamicStages === isDynamicStages.value &&
-        chartCache.store === store.value &&
-        chartCache.bpms === bpms.value &&
-        chartCache.groups === groups.value &&
-        chartCache.stages === stages.value &&
-        chartCache.noteSpeed === noteSpeed.value
-    )
-        return chartCache.chart
-
-    const value = buildPreviewChart(
-        {
-            isDynamicStages: isDynamicStages.value,
-            store: store.value,
-            bpms: bpms.value,
-            groups: groups.value,
-            stages: stages.value,
-        },
-        noteSpeed.value,
-    )
-
-    chartCache = {
-        isDynamicStages: isDynamicStages.value,
-        store: store.value,
-        bpms: bpms.value,
-        groups: groups.value,
-        stages: stages.value,
-        noteSpeed: noteSpeed.value,
-        chart: value,
-    }
-    return value
-})
-
-let renderer: PreviewRenderer | undefined
-
-const fetchScp = async (name: string) => {
-    const response = await fetch(`${import.meta.env.BASE_URL}resource/${name}`, {
-        cache: 'no-store',
-    })
-    if (!response.ok) return
-
-    return await response.arrayBuffer()
+// Serialize loads so fast successive edits never start concurrent Watch engines.
+const reload = () => {
+    revision++
+    pending = false
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+        pending = true
+        void loadLatest()
+    }, 150)
 }
 
-const loadSkin = async () => {
+const loadLatest = async () => {
+    if (loading || disposed || !pending) return
+    pending = false
+    loading = true
+    const current = revision
     status.value = 'loading'
-    skin.value = undefined
-    particle.value = undefined
-
+    player?.dispose()
+    player = undefined
+    // A canvas transferred to a worker cannot be reused.
+    canvasKey.value++
     try {
-        const skinBuffer = await fetchScp('skin.scp')
-        if (!skinBuffer) {
-            status.value = 'missing'
+        await nextTick()
+        if (!canvas.value || current !== revision) return
+        const data = serializeToLevelDataIterable(
+            initialLife.value,
+            isDynamicStages.value,
+            bgm.value.offset,
+            store.value,
+            groups.value,
+            stages.value,
+        )
+        const [{ createPreview }, chunks] = await Promise.all([
+            import('./watch'),
+            gzipLevelData(data),
+        ])
+        if (current !== revision) return
+        const next = await createPreview(
+            canvas.value,
+            new Blob(chunks),
+            noteSpeed.value,
+            showEffects.value,
+            antialias.value,
+        )
+        if (current !== revision) {
+            next.dispose()
             return
         }
-
-        skin.value = await loadSkinFromScp(skinBuffer)
-        status.value = 'ready'
+        player = next
+        player.addEventListener('error', () => {
+            if (player === next) status.value = 'error'
+        })
+        await next.seek(view.cursorTime)
+        if (current === revision) status.value = 'ready'
     } catch (error) {
-        console.error('Failed to load preview skin:', error)
-        status.value = 'missing'
-        return
+        if (current !== revision) return
+        console.error('Next Rush preview failed', error)
+        status.value = 'error'
+    } finally {
+        loading = false
+        if (pending) void loadLatest()
     }
-
-    try {
-        const particleBuffer = await fetchScp('particle.scp')
-        if (particleBuffer) {
-            particle.value = await loadParticleFromScp(particleBuffer)
-        }
-    } catch (error) {
-        console.error('Failed to load preview particle:', error)
-    }
-
-    uploadTextures()
 }
 
-const uploadTextures = () => {
-    if (!renderer) return
+watch(
+    [
+        store,
+        groups,
+        stages,
+        initialLife,
+        isDynamicStages,
+        () => bgm.value.offset,
+        noteSpeed,
+        showEffects,
+        antialias,
+    ],
+    reload,
+)
 
-    if (skin.value) renderer.setTexture(0, skin.value.texture, skin.value.interpolation)
-    if (particle.value) renderer.setTexture(1, particle.value.texture, particle.value.interpolation)
-}
-
-let rendererCanvas: HTMLCanvasElement | undefined
-
-watch([skin, canvas], () => {
-    if (!canvas.value || !skin.value) return
-
-    if (!renderer || rendererCanvas !== canvas.value || renderer.isContextLost()) {
-        renderer?.dispose()
-        try {
-            renderer = createPreviewRenderer(canvas.value, antialias.value)
-            rendererCanvas = canvas.value
-        } catch (error) {
-            console.error('Failed to create preview renderer:', error)
-            status.value = 'error'
-            return
-        }
-    }
-
-    uploadTextures()
-})
+// The editor owns audio and playback rate. Never start a second audio clock.
+watch(
+    () => view.cursorTime,
+    (time) => {
+        if (player) void player.seek(time)
+    },
+)
 
 const canvasWidth = ref(0)
 const canvasHeight = ref(0)
@@ -226,106 +203,17 @@ const onSpeedKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Enter') (event.currentTarget as HTMLInputElement).blur()
 }
 
-let rafId = 0
-let lastRender:
-    | {
-          renderer: PreviewRenderer
-          skin: LoadedSkin
-          particle: LoadedParticle | undefined
-          chart: ReturnType<typeof buildPreviewChart>
-          now: number
-          width: number
-          height: number
-          displayWidth: number
-          displayHeight: number
-          noteSpeed: number
-          showEffects: boolean
-      }
-    | undefined
-
-const getRenderSize = (requestedScale: number) => {
-    if (!renderer) return
-
-    const requestedWidth = canvasWidth.value * requestedScale
-    const requestedHeight = canvasHeight.value * requestedScale
-    const { width: maxWidth, height: maxHeight } = renderer.maxViewportSize
-    const fit = Math.min(1, maxWidth / requestedWidth, maxHeight / requestedHeight)
-
-    return {
-        width: Math.max(1, Math.round(requestedWidth * fit)),
-        height: Math.max(1, Math.round(requestedHeight * fit)),
-    }
-}
-
-const onFrame = () => {
-    rafId = requestAnimationFrame(onFrame)
-
-    if (!renderer || !skin.value || !canvasWidth.value || !canvasHeight.value) return
-
-    const scale = (devicePixelRatio || 1) * renderScale.value
-    const renderSize = getRenderSize(scale)
-    if (!renderSize) return
-    const chartValue = chart.value
-    const skinValue = skin.value
-    const particleValue = particle.value
-    const now = view.cursorTime
-
-    if (
-        lastRender?.renderer === renderer &&
-        lastRender.skin === skinValue &&
-        lastRender.particle === particleValue &&
-        lastRender.chart === chartValue &&
-        lastRender.now === now &&
-        lastRender.width === renderSize.width &&
-        lastRender.height === renderSize.height &&
-        lastRender.displayWidth === canvasWidth.value &&
-        lastRender.displayHeight === canvasHeight.value &&
-        lastRender.noteSpeed === noteSpeed.value &&
-        lastRender.showEffects === showEffects.value
-    )
-        return
-
-    renderPreviewFrame(
-        renderer,
-        skinValue.skin,
-        chartValue,
-        now,
-        renderSize.width,
-        renderSize.height,
-        canvasWidth.value,
-        canvasHeight.value,
-        noteSpeed.value,
-        showEffects.value,
-        particleValue?.particle,
-    )
-
-    lastRender = {
-        renderer,
-        skin: skinValue,
-        particle: particleValue,
-        chart: chartValue,
-        now,
-        width: renderSize.width,
-        height: renderSize.height,
-        displayWidth: canvasWidth.value,
-        displayHeight: canvasHeight.value,
-        noteSpeed: noteSpeed.value,
-        showEffects: showEffects.value,
-    }
-}
-
 onMounted(() => {
     if (container.value) resizeObserver.observe(container.value)
-
-    void loadSkin()
-
-    rafId = requestAnimationFrame(onFrame)
+    reload()
 })
 
 onUnmounted(() => {
+    disposed = true
+    revision++
+    window.clearTimeout(timer)
     resizeObserver.disconnect()
-    cancelAnimationFrame(rafId)
-    renderer?.dispose()
+    player?.dispose()
 })
 </script>
 
@@ -334,41 +222,56 @@ onUnmounted(() => {
         <div class="preview-viewport absolute overflow-hidden" :style="canvasStyle">
             <canvas
                 ref="canvas"
-                :key="antialias ? 'aa' : 'no-aa'"
-                class="absolute inset-0 h-full w-full"
+                :key="canvasKey"
+                class="absolute left-0 top-0 origin-top-left"
+                :style="{
+                    width: renderScale * 100 + '%',
+                    height: renderScale * 100 + '%',
+                    transform: 'scale(' + 1 / renderScale + ')',
+                }"
             />
 
             <div
                 v-if="status !== 'ready'"
                 class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-white/75"
             >
-                <template v-if="status === 'loading'">Loading skin...</template>
+                <template v-if="status === 'loading'">Loading Next Rush…</template>
                 <template v-else>
-                    <p>
-                        Put a skin package at
-                        <span class="font-bold">public/resource/skin.scp</span> to enable the
-                        preview.
-                    </p>
-                    <p class="text-xs text-white/50">
-                        Optionally add
-                        <span class="font-bold">public/resource/particle.scp</span> for hit effects.
-                    </p>
+                    <p>Could not load Next Rush preview.</p>
                     <button
                         class="rounded bg-button px-3 py-1 text-fg transition-colors hover:shadow-accent active:bg-accent active:text-button"
-                        @click="loadSkin"
+                        @click="reload"
                     >
                         Reload
                     </button>
                 </template>
             </div>
-
-            <div
-                v-else-if="!isPlaying"
-                class="absolute right-1 top-1 flex flex-col items-end gap-1 rounded bg-black/40 px-2 py-1 text-xs text-white/75"
+        </div>
+        <div
+            v-if="!isPlaying"
+            class="absolute right-1 top-1 flex max-h-full max-w-full flex-col items-end text-xs text-white"
+        >
+            <button
+                class="rounded bg-black/70 px-2 py-1"
+                :aria-expanded="showControls"
+                @click="showControls = !showControls"
             >
-                <div class="flex items-center gap-2">
+                Next Rush {{ showControls ? '▴' : '▾' }}
+            </button>
+            <div
+                v-if="showControls"
+                class="flex max-w-full flex-col items-end gap-1 overflow-auto rounded bg-black/75 px-2 py-1"
+            >
+                <div class="flex max-w-full items-center gap-2">
                     <span>Speed</span>
-                    <input v-model.number="noteSpeed" type="range" min="1" max="12" step="0.05" />
+                    <input
+                        v-model.number="noteSpeed"
+                        class="w-20 min-w-0"
+                        type="range"
+                        min="1"
+                        max="12"
+                        step="0.05"
+                    />
                     <input
                         class="number-input w-10 rounded bg-black/30 px-1 text-right"
                         type="number"
@@ -380,10 +283,11 @@ onUnmounted(() => {
                         @keydown="onSpeedKeydown"
                     />
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex max-w-full items-center gap-2">
                     <span>Quality</span>
                     <input
                         v-model.number="renderScale"
+                        class="w-20 min-w-0"
                         type="range"
                         min="0.25"
                         max="2"

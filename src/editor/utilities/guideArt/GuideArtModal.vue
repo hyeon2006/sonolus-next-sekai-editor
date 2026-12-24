@@ -10,7 +10,6 @@ import NumberField from '../../../modals/form/NumberField.vue'
 import SelectField from '../../../modals/form/SelectField.vue'
 import ToggleField from '../../../modals/form/ToggleField.vue'
 import LoadingModal from '../../../modals/LoadingModal.vue'
-import { timeout } from '../../../utils/promise'
 import { view } from '../../view'
 import {
     disposeGuideMedia,
@@ -65,7 +64,6 @@ const onSelect = async (file: File) => {
         title: () => i18n.value.utilities.guideArt.title,
         async *task() {
             yield () => i18n.value.utilities.guideArt.loading
-            await timeout(50)
 
             try {
                 loaded = await loadGuideMedia(file)
@@ -110,7 +108,6 @@ const onGenerate = async () => {
         progress: () => ({ current: progressCurrent.value, total: progressTotal.value }),
         async *task() {
             yield () => i18n.value.utilities.guideArt.converting
-            await timeout(50)
 
             try {
                 prepared = await prepareGuideArt(value, {
@@ -176,7 +173,15 @@ onUnmounted(() => {
                         class="max-h-44 max-w-full object-contain"
                         :src="source.url"
                     />
-                    <video v-else class="max-h-44 max-w-full" :src="source.url" controls muted />
+                    <video
+                        v-else
+                        class="max-h-44 max-w-full"
+                        :src="source.url"
+                        controls
+                        muted
+                        playsinline
+                        preload="metadata"
+                    />
                 </div>
 
                 <NumberField

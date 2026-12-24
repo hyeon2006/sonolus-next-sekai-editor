@@ -55,10 +55,7 @@ export const damageColors = {
     black: '#323232',
 }
 
-export const connectorColors = {
-    normal: '#7fffd3',
-    critical: '#fbffdc',
-    damage: '#ff80ff',
+export const guideColors = {
     neutral: '#ededed',
     red: '#d6737b',
     green: '#73d69d',
@@ -67,4 +64,11 @@ export const connectorColors = {
     purple: '#d673cd',
     cyan: '#73acd6',
     black: '#000000',
+}
+
+export const connectorColors = {
+    normal: '#7fffd3',
+    critical: '#fbffdc',
+    damage: '#ff80ff',
+    ...guideColors,
 }

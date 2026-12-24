@@ -1,4 +1,3 @@
-import type { ConnectorGuideColor } from '../../../chart/note'
 import type { StoredGuideArtFrame, StoredGuideArtRect } from '../../../state/store/guideArt'
 import { guideColors } from '../../../utils/colors'
 
@@ -27,12 +26,31 @@ const ALPHA_QUANT_STEPS = 20
 const ALPHA_FINE_SCALE = 4
 const ALPHA_HYSTERESIS_FINE = 3
 const MAX_GRADIENT_STEP_DELTA = 2
-const palette = Object.keys(guideColors) as ConnectorGuideColor[]
+const palette = Object.keys(guideColors) as StoredGuideArtRect['color'][]
 
-/**
- * Quantizes and packs decoded cells in-place. The caller no longer needs the input
- * buffers, so reusing them avoids allocating and copying two full grids per frame.
- */
+// Retain just the previous grid for temporal hysteresis. Completed rectangles
+// can leave the worker immediately, even if a later sample extends their span.
+export const createCellPacker = (columns: number, rows: number) => {
+    const frameEnds: number[] = []
+    let previousFrame: CellFrame | undefined
+    let previousCells: QuantizedCells | undefined
+    let count = 0
+    const append = (frame: CellFrame) => {
+        count++
+        if (frame !== previousFrame) {
+            previousFrame = frame
+            const cells = quantizeCellsInPlace(frame, previousCells)
+            if (!previousCells || !isSameQuantizedCells(previousCells, cells)) {
+                previousCells = cells
+                frameEnds.push(count)
+                return packQuantizedCells(cells, columns, rows)
+            }
+        }
+        frameEnds[frameEnds.length - 1] = count
+    }
+    return { append, frameEnds }
+}
+
 export const packCellFrames = (
     cellFrames: CellFrame[],
     columns: number,
@@ -40,32 +58,12 @@ export const packCellFrames = (
     onProgress?: (current: number) => void,
 ): PackedGuideArt => {
     const frames: StoredGuideArtFrame[] = []
-    const frameEnds: number[] = []
-    let previousCellFrame: CellFrame | undefined
-    let previousCells: QuantizedCells | undefined
-    let previousUniqueCells: QuantizedCells | undefined
-
+    const { append, frameEnds } = createCellPacker(columns, rows)
     for (const [index, cellFrame] of cellFrames.entries()) {
-        if (cellFrame === previousCellFrame && frameEnds.length) {
-            frameEnds[frameEnds.length - 1] = index + 1
-        } else {
-            previousCellFrame = cellFrame
-            const quantized = quantizeCellsInPlace(cellFrame, previousCells)
-            previousCells = quantized
-
-            if (previousUniqueCells && isSameQuantizedCells(previousUniqueCells, quantized)) {
-                frameEnds[frameEnds.length - 1] = index + 1
-            } else {
-                frames.push(packQuantizedCells(quantized, columns, rows))
-                frameEnds.push(index + 1)
-                previousUniqueCells = quantized
-            }
-        }
-
+        const frame = append(cellFrame)
+        if (frame) frames.push(frame)
         if (index % 32 === 31) onProgress?.(index + 1)
     }
-
-    onProgress?.(cellFrames.length)
     return { frames, frameEnds }
 }
 

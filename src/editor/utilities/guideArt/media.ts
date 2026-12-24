@@ -1,9 +1,11 @@
-import type { ConnectorGuideColor, ConnectorLayer } from '../../../chart/note'
+import type { ConnectorLayer } from '../../../chart/note'
 import type { StoredGuideArtFrame, StoredGuideArtRect } from '../../../state/store/guideArt'
-import { guideColors } from '../../../utils/colors'
 import { clamp } from '../../../utils/math'
+import type { DecodeRequest, DecodeResponse } from './decode.worker'
+import DecodeWorker from './decode.worker?worker'
 import { packCellFrames, type CellFrame, type PackedGuideArt } from './pack'
 import PackWorker from './pack.worker?worker'
+import { readCells } from './palette'
 
 export type GuideArtRect = StoredGuideArtRect
 export type GuideArtFrame = StoredGuideArtFrame
@@ -24,6 +26,7 @@ export type GuideMediaSource =
           height: number
           duration: number
           url: string
+          file: File
           video: HTMLVideoElement
       }
 
@@ -71,39 +74,13 @@ export class GuideArtConversionError extends Error {
 const MAX_IMAGE_SEGMENTS = 4000
 const MAX_VIDEO_DECODE_WORKERS = 12
 const MAX_CONCURRENT_VIDEO_PIXELS = 1920 * 1080 * MAX_VIDEO_DECODE_WORKERS
-// Playback advances at most half an output frame of media per presented callback,
-// so every sample is covered by a presentation even when a callback slips.
 const MAX_VIDEO_DECODE_PLAYBACK_RATE = 8
 const VIDEO_DECODE_TARGET_CALLBACK_RATE = 30
 // Seeks can cost hundreds of milliseconds each on keyframe sparse videos, so only
 // trivially small conversions decode purely by seeking.
 const VIDEO_SEEK_DECODE_MAX_FRAMES = 24
-const GUIDE_ALPHA = 0.6
-
-const ALPHA_QUANT_STEPS = 20
-const ALPHA_FINE_SCALE = 4
-
-// Color matching is the hottest per-pixel operation during video conversion.
-// Six bits per channel keeps the maximum input error to two 8-bit levels while
-// replacing HSV conversion and a full palette scan with one typed-array lookup.
-const PALETTE_LOOKUP_BITS = 6
-const PALETTE_LOOKUP_SHIFT = 8 - PALETTE_LOOKUP_BITS
-
 const REPAIR_SOURCE_GAP_FACTOR = 1.25
 const STATIC_REPAIR_FILL_MAX_FRAMES = 32
-
-const palette = (Object.entries(guideColors) as [ConnectorGuideColor, string][]).map(
-    ([color, hex]) => {
-        const rgb = hexToRgb(hex)
-        return {
-            color,
-            rgb,
-            hsv: rgbToHsv(rgb.r, rgb.g, rgb.b),
-        }
-    },
-)
-
-let paletteLookup: Uint8Array | undefined
 
 export const loadGuideMedia = async (file: File): Promise<GuideMediaSource> => {
     const kind = getMediaKind(file)
@@ -125,7 +102,7 @@ export const loadGuideMedia = async (file: File): Promise<GuideMediaSource> => {
         }
 
         const video = document.createElement('video')
-        video.preload = 'auto'
+        video.preload = 'metadata'
         video.muted = true
         video.playsInline = true
         video.src = url
@@ -138,6 +115,7 @@ export const loadGuideMedia = async (file: File): Promise<GuideMediaSource> => {
             width: video.videoWidth,
             height: video.videoHeight,
             duration: video.duration,
+            file,
             url,
             video,
         }
@@ -207,33 +185,47 @@ export const prepareGuideArt = async (
     if (!(end > start) || !(options.fps > 0)) throw new GuideArtConversionError('invalidRange')
 
     const frameCount = Math.ceil((end - start) * options.fps)
-    // Decoding and packing are both substantial parts of video conversion. Keep
-    // packing in the reported workload so the UI cannot reach 100% while this
-    // second phase is still running.
-    const progressTotal = frameCount * 2
-    options.onProgress?.(0, progressTotal)
-
     const frameDuration = (end - start) / frameCount
-    const cellFrames = await decodeVideoFrames(
-        source,
-        columns,
-        rows,
-        start,
-        frameDuration,
-        frameCount,
-        (current) => options.onProgress?.(current, progressTotal),
-    )
-
-    // Quantization and rectangle generation are the CPU-heavy second half. Run them
-    // off the UI thread and transfer ownership of the decoded grids without copying.
-    const { frames, frameEnds } = await packCellFramesInWorker(
-        cellFrames,
-        columns,
-        rows,
-        (current) => {
-            options.onProgress?.(frameCount + current, progressTotal)
-        },
-    )
+    const progressTotal = frameCount * 2
+    let reported = -1
+    const report = (current: number) => {
+        if (current <= reported) return
+        reported = current
+        options.onProgress?.(current, progressTotal)
+    }
+    report(0)
+    let packed: PackedGuideArt | undefined
+    if (
+        typeof VideoDecoder !== 'undefined' &&
+        typeof OffscreenCanvas !== 'undefined' &&
+        typeof Worker !== 'undefined'
+    ) {
+        try {
+            packed = await decodeInWorker(
+                { file: source.file, columns, rows, start, frameDuration, frameCount },
+                (current) => report(Math.min(progressTotal - 1, current * 2)),
+            )
+        } catch (error) {
+            // Some devices advertise WebCodecs but cannot decode this codec/profile.
+            console.warn('Using browser video playback for Guide art', error)
+        }
+    }
+    if (!packed) {
+        const cellFrames = await decodeVideoFramesWithPlayback(
+            source,
+            columns,
+            rows,
+            start,
+            frameDuration,
+            frameCount,
+            report,
+        )
+        packed = await packCellFramesInWorker(cellFrames, columns, rows, (current) =>
+            report(Math.min(progressTotal - 1, frameCount + current)),
+        )
+    }
+    report(progressTotal)
+    const { frames, frameEnds } = packed
 
     return {
         kind: source.kind,
@@ -258,6 +250,10 @@ const packCellFramesInWorker = (
     onProgress: (current: number) => void,
 ) =>
     new Promise<PackedGuideArt>((resolve, reject) => {
+        if (typeof Worker === 'undefined') {
+            resolve(packCellFrames(cellFrames, columns, rows, onProgress))
+            return
+        }
         const worker = new PackWorker()
         const finish = () => {
             worker.terminate()
@@ -309,7 +305,9 @@ const isValidDuration = (value: number) => Number.isFinite(value) && value >= 0
 
 const waitForVideoMetadata = (video: HTMLVideoElement) =>
     new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => onError(), 15000)
         const cleanup = () => {
+            clearTimeout(timeout)
             video.removeEventListener('loadedmetadata', onLoaded)
             video.removeEventListener('error', onError)
         }
@@ -336,24 +334,31 @@ const waitForVideoMetadata = (video: HTMLVideoElement) =>
         }
     })
 
-const decodeVideoFrames = async (
-    source: Extract<GuideMediaSource, { kind: 'video' }>,
-    columns: number,
-    rows: number,
-    start: number,
-    frameDuration: number,
-    frameCount: number,
-    onProgress: PrepareGuideArtOptions['onProgress'],
-) => {
-    return await decodeVideoFramesWithPlayback(
-        source,
-        columns,
-        rows,
-        start,
-        frameDuration,
-        frameCount,
-        onProgress,
-    )
+const decodeInWorker = async (request: DecodeRequest, onProgress: (current: number) => void) => {
+    const worker = new DecodeWorker()
+    let timeout: number | undefined
+    try {
+        return await new Promise<PackedGuideArt>((resolve, reject) => {
+            const frames: GuideArtFrame[] = []
+            const resetTimeout = () => {
+                clearTimeout(timeout)
+                timeout = window.setTimeout(() => reject(new Error('Video decoder stalled')), 15000)
+            }
+            worker.onerror = worker.onmessageerror = () => reject(new Error('Video worker failed'))
+            worker.onmessage = ({ data }: MessageEvent<DecodeResponse>) => {
+                if (data.type === 'error') return reject(new Error(data.message))
+                if (data.type === 'complete') return resolve({ frames, frameEnds: data.frameEnds })
+                resetTimeout()
+                frames.push(...data.frames)
+                onProgress(data.current)
+            }
+            resetTimeout()
+            worker.postMessage(request)
+        })
+    } finally {
+        clearTimeout(timeout)
+        worker.terminate()
+    }
 }
 
 const decodeVideoFramesWithPlayback = async (
@@ -515,7 +520,14 @@ const getVideoDecodeWorkerCount = (
         1,
         Math.floor(MAX_CONCURRENT_VIDEO_PIXELS / (source.width * source.height)),
     )
-    return Math.min(frameCount, MAX_VIDEO_DECODE_WORKERS, hardwareWorkers, resolutionWorkers)
+    const mobile = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches
+    // Avoid simultaneous hardware decoder exhaustion and repeated keyframe seeks.
+    const limit = mobile
+        ? source.width * source.height > 1920 * 1080
+            ? 1
+            : 2
+        : MAX_VIDEO_DECODE_WORKERS
+    return Math.min(Math.ceil(frameCount / 12), limit, hardwareWorkers, resolutionWorkers)
 }
 
 const decodeVideoWorkerByPlayback = async (
@@ -540,9 +552,11 @@ const decodeVideoWorkerByPlayback = async (
 
     await new Promise<void>((resolve, reject) => {
         let callbackId = 0
+        let stalled: number | undefined
         let settled = false
 
         const cleanup = () => {
+            clearTimeout(stalled)
             if (callbackId) video.cancelVideoFrameCallback(callbackId)
             video.removeEventListener('ended', onEnded)
             video.removeEventListener('error', onError)
@@ -560,6 +574,27 @@ const decodeVideoWorkerByPlayback = async (
             settled = true
             cleanup()
             reject(new GuideArtConversionError('unsupported'))
+        }
+        // Background tabs and mobile power saving can suspend frame callbacks.
+        // Seek the remaining samples if playback cannot make progress.
+        const resumeBySeeking = () => {
+            if (settled) return
+            settled = true
+            cleanup()
+            void decodeVideoWorkerBySeeking(
+                video,
+                index,
+                to,
+                start,
+                frameDuration,
+                captureFrame,
+                setFrame,
+            ).then(resolve, reject)
+        }
+        const scheduleFrame = () => {
+            clearTimeout(stalled)
+            stalled = window.setTimeout(resumeBySeeking, 3000)
+            callbackId = video.requestVideoFrameCallback(onVideoFrame)
         }
         const onEnded = () => {
             if (index < to) {
@@ -599,14 +634,14 @@ const decodeVideoWorkerByPlayback = async (
                 finish()
                 return
             }
-            callbackId = video.requestVideoFrameCallback(onVideoFrame)
+            scheduleFrame()
         }
 
         video.addEventListener('ended', onEnded)
         video.addEventListener('error', onError)
         video.playbackRate = playbackRate
-        callbackId = video.requestVideoFrameCallback(onVideoFrame)
-        void video.play().catch(fail)
+        scheduleFrame()
+        void video.play().catch(resumeBySeeking)
     })
 }
 
@@ -682,7 +717,9 @@ const seekVideo = (video: HTMLVideoElement, time: number) =>
             return
         }
 
+        const timeout = window.setTimeout(() => onError(), 15000)
         const cleanup = () => {
+            clearTimeout(timeout)
             video.removeEventListener('seeked', onSeeked)
             video.removeEventListener('error', onError)
         }
@@ -716,34 +753,7 @@ const createFrameCapturer = (columns: number, rows: number) => {
         context.drawImage(source, 0, 0, columns, rows)
 
         const data = context.getImageData(0, 0, columns, rows).data
-        const colors = new Uint8Array(columns * rows)
-        const alphas = new Uint8Array(columns * rows)
-
-        for (let i = 0; i < colors.length; i++) {
-            const offset = i * 4
-            const sourceAlpha = (data[offset + 3] ?? 0) / 255
-            if (sourceAlpha < 0.04) continue
-
-            const r = data[offset] ?? 0
-            const g = data[offset + 1] ?? 0
-            const b = data[offset + 2] ?? 0
-
-            const colorIndex = getPaletteColorIndex(r, g, b)
-            const entry = palette[colorIndex]
-            if (!entry) throw new Error('Unexpected missing Guide palette')
-
-            const opacity =
-                colorIndex === blackPaletteIndex
-                    ? sourceAlpha
-                    : sourceAlpha * getPaletteOpacity(r, g, b, entry.rgb)
-
-            colors[i] = colorIndex + 1
-            alphas[i] = Math.round(
-                clamp(opacity / GUIDE_ALPHA, 0, 2) * ALPHA_QUANT_STEPS * ALPHA_FINE_SCALE,
-            )
-        }
-
-        return { colors, alphas }
+        return readCells(data)
     }
 }
 
@@ -755,106 +765,6 @@ const isSameBytes = (a: Uint8Array, b: Uint8Array) => {
     }
 
     return true
-}
-
-const blackPaletteIndex = palette.findIndex(({ color }) => color === 'black')
-const neutralPaletteIndex = palette.findIndex(({ color }) => color === 'neutral')
-const purplePaletteIndex = palette.findIndex(({ color }) => color === 'purple')
-
-const getPaletteColorIndex = (r: number, g: number, b: number) => {
-    paletteLookup ??= createPaletteLookup()
-
-    const index =
-        ((r >> PALETTE_LOOKUP_SHIFT) << (PALETTE_LOOKUP_BITS * 2)) |
-        ((g >> PALETTE_LOOKUP_SHIFT) << PALETTE_LOOKUP_BITS) |
-        (b >> PALETTE_LOOKUP_SHIFT)
-    return paletteLookup[index] ?? neutralPaletteIndex
-}
-
-const createPaletteLookup = () => {
-    const channelSize = 1 << PALETTE_LOOKUP_BITS
-    const lookup = new Uint8Array(channelSize ** 3)
-    const halfStep = 1 << (PALETTE_LOOKUP_SHIFT - 1)
-
-    for (let r = 0; r < channelSize; r++) {
-        for (let g = 0; g < channelSize; g++) {
-            for (let b = 0; b < channelSize; b++) {
-                const red = Math.min(255, (r << PALETTE_LOOKUP_SHIFT) + halfStep)
-                const green = Math.min(255, (g << PALETTE_LOOKUP_SHIFT) + halfStep)
-                const blue = Math.min(255, (b << PALETTE_LOOKUP_SHIFT) + halfStep)
-                const index = (r << (PALETTE_LOOKUP_BITS * 2)) | (g << PALETTE_LOOKUP_BITS) | b
-                lookup[index] = getClosestPaletteColorIndex(rgbToHsv(red, green, blue))
-            }
-        }
-    }
-
-    return lookup
-}
-
-const getClosestPaletteColorIndex = (source: { h: number; s: number; v: number }) => {
-    if (source.v < 0.22) return blackPaletteIndex
-    if (source.s < 0.08) return neutralPaletteIndex
-
-    if (source.v < 0.65 && source.s < 0.4 && source.h >= 260) {
-        return purplePaletteIndex
-    }
-
-    let closest = -1
-    let closestDistance = Number.POSITIVE_INFINITY
-
-    for (const [index, entry] of palette.entries()) {
-        if (index === blackPaletteIndex || index === neutralPaletteIndex) continue
-
-        const distance = Math.min(
-            Math.abs(source.h - entry.hsv.h),
-            360 - Math.abs(source.h - entry.hsv.h),
-        )
-        if (distance >= closestDistance) continue
-
-        closest = index
-        closestDistance = distance
-    }
-
-    return closest
-}
-
-const getPaletteOpacity = (
-    r: number,
-    g: number,
-    b: number,
-    target: { r: number; g: number; b: number },
-) =>
-    clamp(
-        (r * target.r + g * target.g + b * target.b) /
-            (target.r * target.r + target.g * target.g + target.b * target.b),
-        0,
-        1,
-    )
-
-function hexToRgb(hex: string) {
-    const value = Number.parseInt(hex.slice(1), 16)
-    return {
-        r: (value >> 16) & 0xff,
-        g: (value >> 8) & 0xff,
-        b: value & 0xff,
-    }
-}
-
-function rgbToHsv(r: number, g: number, b: number) {
-    const max = Math.max(r, g, b)
-    const min = Math.min(r, g, b)
-    const delta = max - min
-    let h = 0
-
-    if (delta && max === r) h = 60 * (((g - b) / delta) % 6)
-    else if (delta && max === g) h = 60 * ((b - r) / delta + 2)
-    else if (delta) h = 60 * ((r - g) / delta + 4)
-
-    return {
-        h: h < 0 ? h + 360 : h,
-        s: max ? delta / max : 0,
-        v: max / 255,
-    }
 }
 
 // MessageChannel yields to input/rendering without waiting for the next animation
