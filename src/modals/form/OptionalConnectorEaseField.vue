@@ -16,6 +16,10 @@ const modelValue = defineModel<ConnectorEase | undefined>({ required: true })
             [i18n.modals.form.connectorEase.out, 'out'],
             [i18n.modals.form.connectorEase.inOut, 'inOut'],
             [i18n.modals.form.connectorEase.outIn, 'outIn'],
+            [i18n.modals.form.connectorEase.inSine, 'inSine'],
+            [i18n.modals.form.connectorEase.outSine, 'outSine'],
+            [i18n.modals.form.connectorEase.inOutSine, 'inOutSine'],
+            [i18n.modals.form.connectorEase.outInSine, 'outInSine'],
             [i18n.modals.form.connectorEase.none, 'none'],
         ]"
     />

@@ -175,6 +175,7 @@
         },
         "open": {
             "title": "Open",
+            "copyTitle": "Open a Copy",
             "loading": "Loading file...",
             "importing": "Importing level...",
             "opened": "Opened level"
@@ -863,6 +864,10 @@
                 "out": "Out",
                 "inOut": "In-Out",
                 "outIn": "Out-In",
+                "inSine": "Sine In",
+                "outSine": "Sine Out",
+                "inOutSine": "Sine In-Out",
+                "outInSine": "Sine Out-In",
                 "none": "None"
             },
             "connectorIsFake": {

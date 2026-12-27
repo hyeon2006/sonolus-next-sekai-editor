@@ -30,7 +30,7 @@ import { createNote, note } from './note'
 import { decreaseNoteSize } from './noteSizes/decrease'
 import { increaseNoteSize } from './noteSizes/increase'
 import { offset } from './offset'
-import { open } from './open'
+import { open, openCopy } from './open'
 import { paste } from './paste'
 import { play } from './play'
 import { properties } from './properties'
@@ -84,6 +84,7 @@ export type Command = {
 
 export const commands = {
     open,
+    openCopy,
     save,
     reset,
     properties,

@@ -1,18 +1,28 @@
 export const pickFile = (accept?: string) =>
-    new Promise<File | undefined>((resolve) => {
+    new Promise<File | undefined>((resolve, reject) => {
         const input = document.createElement('input')
         input.type = 'file'
+        input.hidden = true
         if (accept) input.accept = accept
 
+        const finish = (file?: File) => {
+            input.remove()
+            resolve(file)
+        }
         input.onchange = () => {
-            resolve(input.files?.[0])
+            finish(input.files?.[0])
         }
-
         input.oncancel = () => {
-            resolve(undefined)
+            finish()
         }
 
-        input.click()
+        document.body.append(input)
+        try {
+            input.click()
+        } catch (error) {
+            input.remove()
+            reject(error instanceof Error ? error : new Error(String(error)))
+        }
     })
 
 export const getFilename = (file: File) => file.name.split('.')[0]?.trim()

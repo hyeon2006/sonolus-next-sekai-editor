@@ -1,3 +1,4 @@
+import type { SineEase } from '../../../ease'
 import { ease } from '../../../ease'
 import { lerp, unlerp } from '../../../utils/math'
 import { ups } from '../../view'
@@ -42,4 +43,32 @@ export const getPathD = (
     const yMid = lerp(tAttachHead, tAttachTail, pMid) * ups.value
 
     return `M ${xHeadL} ${yHead} Q ${xMidL} ${yMid} ${xTailL} ${yTail} L ${xTailR} ${yTail} Q ${xMidR} ${yMid} ${xHeadR} ${yHead} `
+}
+
+export const getSinePathD = (
+    tAttachHead: number,
+    attachHeadLeft: number,
+    attachHeadSize: number,
+    tAttachTail: number,
+    attachTailLeft: number,
+    attachTailSize: number,
+    tHead: number,
+    tTail: number,
+    connectorEase: SineEase,
+) => {
+    const left: string[] = []
+    const right: string[] = []
+    const segments = 16
+
+    for (let i = 0; i <= segments; i++) {
+        const t = lerp(tHead, tTail, i / segments)
+        const eased = ease(connectorEase, unlerp(tAttachHead, tAttachTail, t))
+        const lane = lerp(attachHeadLeft, attachTailLeft, eased)
+        const width = lerp(attachHeadSize, attachTailSize, eased)
+        const y = t * ups.value
+        left.push(`${lane} ${y}`)
+        right.push(`${lane + width} ${y}`)
+    }
+
+    return `M ${[...left, ...right.reverse()].join(' L ')} Z`
 }

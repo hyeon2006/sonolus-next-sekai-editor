@@ -1,10 +1,10 @@
 import { type BaseEntity } from '.'
 import type { BpmObject } from '../../chart/bpm'
 
-export type BpmEntity = BaseEntity & {
-    type: 'bpm'
-    bpm: number
-}
+export type BpmEntity = BaseEntity &
+    BpmObject & {
+        type: 'bpm'
+    }
 
 export const toBpmEntity = (object: BpmObject): BpmEntity => ({
     type: 'bpm',
@@ -17,4 +17,5 @@ export const toBpmEntity = (object: BpmObject): BpmEntity => ({
 
     beat: object.beat,
     bpm: object.bpm,
+    meter: object.meter,
 })

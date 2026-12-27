@@ -232,6 +232,7 @@ export const bpm: Tool = {
                 editMoveOrReplace(active.entity, {
                     beat,
                     bpm: active.entity.bpm,
+                    meter: active.entity.meter,
                 })
                 focusViewAtBeat(beat)
                 break
@@ -246,6 +247,7 @@ export const editBpm = (entity: BpmEntity, object: Partial<BpmObject>) => {
     editMoveOrReplace(entity, {
         beat: object.beat ?? entity.beat,
         bpm: object.bpm ?? entity.bpm,
+        meter: object.meter ?? entity.meter,
     })
 }
 
@@ -258,6 +260,7 @@ export const editSelectedBpm = (
     return addBpm(transaction, {
         beat: object.beat ?? entity.beat,
         bpm: object.bpm ?? entity.bpm,
+        meter: object.meter ?? entity.meter,
     })
 }
 

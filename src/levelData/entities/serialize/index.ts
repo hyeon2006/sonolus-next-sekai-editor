@@ -75,6 +75,8 @@ const serializeToLevelDataEntitiesWithGuideArt = (
                 name: 'initialLife',
                 value: initialLife,
             },
+            // Dynamic stages still use the legacy elevation convention.
+            { name: 'revision', value: isDynamicStages ? 1 : 2 },
         ],
     }
 

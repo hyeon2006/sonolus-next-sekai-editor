@@ -24,6 +24,7 @@ export const createPreview = async (
     speed: number,
     effects: boolean,
     antialias: boolean,
+    canvas2d: boolean,
 ) => {
     const [{ skin, particle }, watchData, configData, engineRom] = await (resources ??=
         loadResources().catch((error: unknown) => {
@@ -51,9 +52,11 @@ export const createPreview = async (
             },
         },
         {
-            worker: new PreviewWorker(),
+            worker: canvas2d ? false : new PreviewWorker(),
             relayout: true,
-            offscreen: true,
+            // Keep rendering on the page when worker graphics are unavailable.
+            offscreen: !canvas2d,
+            renderer: canvas2d ? 'canvas2d' : 'auto',
             antialias,
             maxPixelRatio: 2,
         },

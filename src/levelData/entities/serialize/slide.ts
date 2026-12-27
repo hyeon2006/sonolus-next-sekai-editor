@@ -1,5 +1,6 @@
 import { EngineArchetypeDataName, type LevelDataEntity } from '@sonolus/core'
 import type { GroupId } from '../../../chart/groups'
+import { connectorEaseCodes } from '../../../chart/note'
 import type { StageId, Stages } from '../../../chart/stages'
 import type { NoteEntity } from '../../../state/entities/slides/note'
 import type { Store } from '../../../state/store'
@@ -90,7 +91,7 @@ export const serializeSlidesToLevelDataEntities = (
                     },
                     {
                         name: 'connectorEase',
-                        value: connectorEases[note.connectorEase],
+                        value: connectorEaseCodes[note.connectorEase],
                     },
                     {
                         name: 'segmentKind',
@@ -611,15 +612,6 @@ const sfxs = {
     normalTick: 5,
     criticalTick: 9,
     damage: 10,
-}
-
-const connectorEases = {
-    linear: 1,
-    in: 2,
-    out: 3,
-    inOut: 4,
-    outIn: 5,
-    none: 0,
 }
 
 const activeSegmentKinds = {

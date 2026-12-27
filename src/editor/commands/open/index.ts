@@ -11,14 +11,14 @@ import { showModal } from '../../../modals'
 import LoadingModal from '../../../modals/LoadingModal.vue'
 import { parseSus } from '../../../sus/parse'
 import { parseUsc } from '../../../usc/parse'
-import { getFilename, pickFileForOpen } from '../../../utils/file'
+import { getFilename, pickFile, pickFileForOpen } from '../../../utils/file'
 import { timeout } from '../../../utils/promise'
 import { notify } from '../../notification'
 import { changeBgm } from '../bgm/index.ts'
 import OpenIcon from './OpenIcon.vue'
 
-export const open: Command = {
-    title: () => i18n.value.commands.open.title,
+const createOpenCommand = (asCopy = false): Command => ({
+    title: () => (asCopy ? i18n.value.commands.open.copyTitle : i18n.value.commands.open.title),
     icon: {
         is: OpenIcon,
     },
@@ -26,7 +26,9 @@ export const open: Command = {
     async execute() {
         if (!(await checkState())) return
 
-        const { file, handle } = await pickFileForOpen('levelData')
+        const { file, handle } = asCopy
+            ? { file: await pickFile(), handle: undefined }
+            : await pickFileForOpen('levelData')
         if (!file) return
 
         if (file.type.startsWith('audio/')) {
@@ -79,7 +81,10 @@ export const open: Command = {
             },
         })
     },
-}
+})
+
+export const open = createOpenCommand()
+export const openCopy = createOpenCommand(true)
 
 const tryImport = (buffer: ArrayBuffer) => {
     const levelData = tryImportLevelData(buffer)

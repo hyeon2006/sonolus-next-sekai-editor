@@ -9,5 +9,9 @@ export const connectorComponents = {
     out: LevelEditorEaseConnector,
     inOut: LevelEditorCompoundEaseConnector,
     outIn: LevelEditorCompoundEaseConnector,
+    inSine: LevelEditorEaseConnector,
+    outSine: LevelEditorEaseConnector,
+    inOutSine: LevelEditorEaseConnector,
+    outInSine: LevelEditorEaseConnector,
     none: LevelEditorNoneConnector,
 }

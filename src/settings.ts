@@ -71,6 +71,10 @@ const defaultNoteSlidePropertiesSchema = Type.Intersect([
                 Type.Literal('out'),
                 Type.Literal('inOut'),
                 Type.Literal('outIn'),
+                Type.Literal('inSine'),
+                Type.Literal('outSine'),
+                Type.Literal('inOutSine'),
+                Type.Literal('outInSine'),
                 Type.Literal('none'),
             ]),
             connectorColor: Type.Union([
@@ -160,7 +164,7 @@ const settingsProperties = {
                 .Encode((values) => values),
             {
                 default: [
-                    ['utilities', 'properties', 'reset', 'save', 'open'],
+                    ['utilities', 'properties', 'reset', 'save', 'openCopy', 'open'],
                     [
                         'offset',
                         'bgm',

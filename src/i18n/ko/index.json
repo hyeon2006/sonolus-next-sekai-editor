@@ -162,6 +162,7 @@
     },
     "open": {
       "title": "열기",
+      "copyTitle": "복사본 열기",
       "loading": "파일 불러오는 중...",
       "importing": "레벨 가져오는 중...",
       "opened": "레벨 열림"
@@ -821,6 +822,10 @@
         "out": "Out",
         "inOut": "In-Out",
         "outIn": "Out-In",
+        "inSine": "사인 In",
+        "outSine": "사인 Out",
+        "inOutSine": "사인 In-Out",
+        "outInSine": "사인 Out-In",
         "none": "없음"
       },
       "connectorGuideAlpha": {

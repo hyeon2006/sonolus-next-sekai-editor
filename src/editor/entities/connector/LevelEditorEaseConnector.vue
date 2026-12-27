@@ -6,7 +6,7 @@ import { beatToTime } from '../../../state/integrals/bpms'
 import { getColor } from './color'
 import ConnectorFakeMarker from './ConnectorFakeMarker.vue'
 import ConnectorGradient from './ConnectorGradient.vue'
-import { getPathD } from './path'
+import { getPathD, getSinePathD } from './path'
 
 const props = defineProps<{
     entity: ConnectorEntity
@@ -21,20 +21,27 @@ const graphic = computed(() => {
     const tTail = beatToTime(bpms.value, tail.beat)
 
     const { fill, gradient } = getColor(id, segmentHead, segmentTail, tHead, tTail)
+    const args = [
+        beatToTime(bpms.value, attachHead.beat),
+        attachHead.left,
+        attachHead.size,
+        beatToTime(bpms.value, attachTail.beat),
+        attachTail.left,
+        attachTail.size,
+        tHead,
+        tTail,
+    ] as const
+    const connectorEase = attachHead.connectorEase
 
     return {
         path: {
-            d: getPathD(
-                beatToTime(bpms.value, attachHead.beat),
-                attachHead.left,
-                attachHead.size,
-                beatToTime(bpms.value, attachTail.beat),
-                attachTail.left,
-                attachTail.size,
-                tHead,
-                tTail,
-                attachHead.connectorEase === 'in' ? 'in' : 'out',
-            ),
+            d:
+                connectorEase === 'inSine' ||
+                connectorEase === 'outSine' ||
+                connectorEase === 'inOutSine' ||
+                connectorEase === 'outInSine'
+                    ? getSinePathD(...args, connectorEase)
+                    : getPathD(...args, connectorEase === 'in' ? 'in' : 'out'),
             ...fill,
         },
         gradient,

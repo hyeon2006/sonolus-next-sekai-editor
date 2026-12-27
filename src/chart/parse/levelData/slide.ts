@@ -373,6 +373,10 @@ const connectorEaseSchema = Type.Union([
     Type.Literal(3),
     Type.Literal(4),
     Type.Literal(5),
+    Type.Literal(6),
+    Type.Literal(7),
+    Type.Literal(8),
+    Type.Literal(9),
 ])
 
 const connectorEases = {
@@ -382,6 +386,10 @@ const connectorEases = {
     3: 'out',
     4: 'inOut',
     5: 'outIn',
+    6: 'inSine',
+    7: 'outSine',
+    8: 'inOutSine',
+    9: 'outInSine',
 } as const
 
 const segmentAlphaSchema = Type.Number({ minimum: 0, maximum: 2 })

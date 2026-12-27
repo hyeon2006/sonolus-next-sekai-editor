@@ -133,6 +133,10 @@ export const quickEdit = (properties: DefaultNoteSlideProperties) => {
                     'out',
                     'inOut',
                     'outIn',
+                    'inSine',
+                    'outSine',
+                    'inOutSine',
+                    'outInSine',
                     'none',
                 ]),
             })

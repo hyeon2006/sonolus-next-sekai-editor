@@ -24,7 +24,20 @@ export type NoteSfx =
 
 export type ConnectorType = 'active' | 'guide' | 'damage'
 
-export type ConnectorEase = 'linear' | 'in' | 'out' | 'inOut' | 'outIn' | 'none'
+export const connectorEaseCodes = {
+    none: 0,
+    linear: 1,
+    in: 2,
+    out: 3,
+    inOut: 4,
+    outIn: 5,
+    inSine: 6,
+    outSine: 7,
+    inOutSine: 8,
+    outInSine: 9,
+} as const
+
+export type ConnectorEase = keyof typeof connectorEaseCodes
 
 export type ConnectorColor =
     'default' | 'neutral' | 'red' | 'green' | 'blue' | 'yellow' | 'purple' | 'cyan' | 'black'

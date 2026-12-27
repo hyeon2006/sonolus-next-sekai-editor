@@ -25,6 +25,7 @@ const showControls = ref(false)
 const showEffects = ref(true)
 
 const antialias = ref(true)
+const canvas2d = ref(false)
 const lockAspectRatio = ref(true)
 
 const status = ref<'loading' | 'error' | 'ready'>('loading')
@@ -39,12 +40,31 @@ let disposed = false
 // Serialize loads so fast successive edits never start concurrent Watch engines.
 const reload = () => {
     revision++
+    // Disposing also releases an outstanding first seek on a failed worker.
+    if (loading) {
+        player?.dispose()
+        player = undefined
+    }
     pending = false
     window.clearTimeout(timer)
     timer = window.setTimeout(() => {
         pending = true
         void loadLatest()
     }, 150)
+}
+
+const handlePreviewError = (current: number, error: unknown) => {
+    if (current !== revision) return
+    player?.dispose()
+    player = undefined
+    if (!canvas2d.value) {
+        canvas2d.value = true
+        return
+    }
+
+    revision++
+    console.error('Next Rush preview failed', error)
+    status.value = 'error'
 }
 
 const loadLatest = async () => {
@@ -79,21 +99,23 @@ const loadLatest = async () => {
             noteSpeed.value,
             showEffects.value,
             antialias.value,
+            canvas2d.value,
         )
         if (current !== revision) {
             next.dispose()
             return
         }
         player = next
-        player.addEventListener('error', () => {
-            if (player === next) status.value = 'error'
+        next.addEventListener('error', (event) => {
+            handlePreviewError(current, event)
         })
-        await next.seek(view.cursorTime)
-        if (current === revision) status.value = 'ready'
-    } catch (error) {
+        const initialTime = view.cursorTime
+        await next.seek(initialTime)
         if (current !== revision) return
-        console.error('Next Rush preview failed', error)
-        status.value = 'error'
+        status.value = 'ready'
+        if (view.cursorTime !== initialTime) await next.seek(view.cursorTime)
+    } catch (error) {
+        handlePreviewError(current, error)
     } finally {
         loading = false
         void loadLatest()
@@ -114,12 +136,18 @@ watch(
     ],
     reload,
 )
+watch(canvas2d, reload, { flush: 'sync' })
 
 // The editor owns audio and playback rate. Never start a second audio clock.
 watch(
     () => view.cursorTime,
     (time) => {
-        if (player) void player.seek(time)
+        if (!player || status.value !== 'ready') return
+
+        const current = revision
+        void player.seek(time).catch((error: unknown) => {
+            handlePreviewError(current, error)
+        })
     },
 )
 
@@ -315,6 +343,10 @@ onUnmounted(() => {
                 <label class="flex cursor-pointer items-center gap-2">
                     <span>Antialias</span>
                     <input v-model="antialias" type="checkbox" @change="blurInput" />
+                </label>
+                <label class="flex cursor-pointer items-center gap-2">
+                    <span>Canvas 2D</span>
+                    <input v-model="canvas2d" type="checkbox" @change="blurInput" />
                 </label>
             </div>
         </div>
